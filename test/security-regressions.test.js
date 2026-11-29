@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
+import { Script } from "node:vm";
 import { Readable } from "node:stream";
 import { mkdtempSync, rmSync, writeFileSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -223,6 +224,21 @@ test("mfa: starting a binding without the current password is refused", async ()
 });
 
 // ── redirect target sanitisation ─────────────────────────────────────────────
+
+test("login page: rendered inline JS parses and form cannot leak credentials in the URL", () => {
+	for (const bootstrap of [true, false]) {
+		const endpoint = bootstrap ? "/auth/bootstrap" : "/auth/login";
+		const html = renderLoginPage({ bootstrap, next: "/account", lang: "en" });
+		assert.ok(html.includes(`method="post" action="${endpoint}"`));
+		const scriptStart = html.indexOf("<script");
+		const scriptOpen = html.indexOf(">", scriptStart);
+		const scriptEnd = html.indexOf("</script>", scriptOpen);
+		const script = scriptStart < 0 || scriptOpen < 0 || scriptEnd < 0 ? null : html.slice(scriptOpen + 1, scriptEnd);
+		assert.ok(script, "nonce-bearing inline script exists");
+		assert.doesNotThrow(() => new Script(script), `script parses in bootstrap=${bootstrap}`);
+		assert.ok(script.includes('var next = "/account";'));
+	}
+});
 
 test("login page: only same-origin absolute next paths survive", () => {
 	assert.equal(normalizeNextPath("/dashboard"), "/dashboard");
