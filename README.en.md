@@ -19,6 +19,7 @@
 - [Screenshots](#screenshots)
 - [Getting started](#getting-started)
 - [Remote access](#remote-access)
+- [Trusted hosts](#trusted-hosts-dsh-03-remote-domains)
 - [Install as an app](#install-as-an-app-pwa)
 - [Configuration](#configuration)
 - [Headless servers](#headless-servers-no-local-browser)
@@ -103,6 +104,55 @@ server {
 
 SSH reverse tunnels, Tailscale, Frp, and Cloudflare Tunnel work the same way. For HTTPS deployments, set `session.secure` to `true` in the configuration.
 
+## Trusted hosts (DSH 0.3 remote domains)
+
+DSH 0.3 checks the request Host before it reaches any plugin. If the domain your browser uses is not trusted, **even the login page is unreachable over a remote domain — it returns `403 forbidden`**. After upgrading to 0.3, add that domain first.
+
+### With a local browser (or `127.0.0.1` on the server)
+
+1. Open `http://127.0.0.1:3080` in the host's browser and sign in as admin.
+2. Go to **Settings → Auth & Accounts → Trusted hosts**.
+3. Enter the **hostname** exactly as it appears in the browser address bar, with an optional port:
+   - `dsh.example.com` — trust that domain on any port;
+   - `dsh.example.com:8443` — trust only that port;
+   - no `https://`, no path, no wildcards (`*.example.com` does not work);
+   - use punycode (`xn--...`) for internationalized domains.
+4. Click **Save and enable**; new requests are allowed immediately and the entry survives restarts.
+
+### Headless / no local browser (server without a GUI)
+
+Pick one; none needs a browser:
+
+**A. SSH local port forwarding (recommended for the first setup)**
+
+```sh
+ssh -L 3080:127.0.0.1:3080 user@your-server
+```
+
+Then open `http://127.0.0.1:3080` in your own browser and follow the local-browser steps above.
+
+**B. Launch flag (no file edit)**
+
+```sh
+dsh web --trusted-host dsh.example.com
+# repeat the flag for more: --trusted-host a.example --trusted-host b.example
+```
+
+**C. Profile config (persistent; recommended for headless servers)**
+
+Append to `~/.dsh/profiles/web/cordis.patch.yml`:
+
+```yaml
+- id: connection
+  config:
+    trustedHosts:
+      - dsh.example.com
+```
+
+Restart `dsh web` to apply (use either this or `--trusted-host`, not both — a static list overrides the launch flag). Hosts from either source merge with the Settings list and are **read-only** in Settings.
+
+> Hosts added in Settings are stored per profile at `<profile>/.dsh-remote/trusted-hosts.json`. Removing the host you are currently using blocks that domain immediately; `127.0.0.1` stays available for recovery. DSH 0.2.x does not need this step.
+
 ## Install as an app (PWA)
 
 Since 0.3.6, DSH installs as an app in its own window — from the launcher, dock, or taskbar on desktop, from a home-screen icon on mobile — much like a native app.
@@ -160,12 +210,15 @@ See [docs/REFERENCE.md](docs/REFERENCE.md#13-full-configuration-reference) for s
 
 Add the `bootstrap` block above to `cordis.patch.yml` and restart. The first admin is provisioned at startup, equivalent to local bootstrap. Remove the plaintext password after the first login and bind MFA.
 
+If the headless server is reached through a **domain**, you must also configure trusted hosts, or requests to that domain get a 403 before the login page. With no browser, use the "Headless / no local browser" part of [Trusted hosts](#trusted-hosts-dsh-03-remote-domains) — the `--trusted-host` flag or the profile `connection.trustedHosts` config. A pure `dsh headless` run (no Web UI) does not need trusted hosts.
+
 ## FAQ
 
 | Symptom | Fix |
 |---|---|
 | No login page after install | Restart `dsh web`; confirm `@xgone/dsh-remote` is in the bundles list. |
 | 403 when creating the admin | The first-admin bootstrap only accepts a genuinely local request (loopback peer + loopback Host + no proxy headers). Behind a proxy/tunnel configure `bootstrapToken`; headless servers can use the `bootstrap` config. |
+| A remote domain returns `403 forbidden` and no login page appears | DSH 0.3's Host trust check rejected the domain. Add it under [Trusted hosts](#trusted-hosts-dsh-03-remote-domains) — in Settings, or via `--trusted-host` / the profile config. |
 | Locked out | Set `enabled: false` in `cordis.patch.yml` and restart; or delete `$DSH_HOME/auth/store.json` to re-enter bootstrap mode. |
 | Lost MFA / phone | As admin, go to **Settings → Auth & Accounts → that account** and disable MFA. |
 | File panel reports `outside-roots` | Go to **Settings → Auth & Accounts → Allowed directories** and add the directory. The change applies immediately. |

@@ -148,6 +148,21 @@ DSH 0.3 前置的 Host 信任判定。首次添加域名必须从本机回环地
 保存，不能保证跨未来未验证版本。服务端拒绝移除「当前请求所使用的主机」，避免远程管理员自我
 锁死，本机 loopback 始终可恢复配置；原有 `--trusted-host <域名>` 启动参数仍然可用。
 
+无头 / 无本地浏览器时，除 SSH 端口转发到本机走设置页外，也可直接：
+
+```sh
+dsh web --trusted-host dsh.example.com          # 启动参数，可重复
+```
+
+或在 profile 的 `cordis.patch.yml` 里以 DSH 原生 `connection` 行持久配置（与设置页清单合并生效）：
+
+```yaml
+- id: connection
+  config:
+    trustedHosts:
+      - dsh.example.com
+```
+
 ## 6. dsh ≥ 0.1.2-alpha 适配：dsh-auth-* Cookie 铸造（issue #10）
 
 - 背景：alpha 起 `client-connection` 在围栏之外还要求一个**绑定请求 Host** 的持久化签名

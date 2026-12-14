@@ -176,7 +176,34 @@ Windows 服务管理器。Linux 可用 `sudo journalctl -u cloudflared -n 100 --
 
 ## dsh-remote 侧配置
 
-编辑 `~/.dsh/profiles/web/cordis.patch.yml`，只需一处调整，其余保持默认：
+### 1) 受信任主机（DSH 0.3 必配）
+
+DSH 0.3 在请求进入插件前先按 `Host` 做信任校验。经隧道访问时浏览器用的是公网域名，**不加受信任主机就连登录页都会 `403 forbidden`**：
+
+- 若 `cloudflared` 把回源 `Host` 改写为 `127.0.0.1:3080`（**默认行为**），Host 是回环地址，可免配；
+- 若按 B3/C-3 设置了 `httpHostHeader: dsh.example.com`（**推荐**，插件判定与日志更准确），则**必须**把该域名加入受信任主机。
+
+任选一种：
+
+```sh
+# 启动参数，最简单
+dsh web --trusted-host dsh.example.com
+```
+
+或在 `~/.dsh/profiles/web/cordis.patch.yml` 追加：
+
+```yaml
+- id: connection
+  config:
+    trustedHosts:
+      - dsh.example.com
+```
+
+或从本机 / SSH 端口转发打开 `http://127.0.0.1:3080`，在 **设置 → 登录与账号 → 受信任主机** 中添加（立即生效）。详见 [README 受信任主机](../README.md#受信任主机dsh-03-远程域名)。首次添加需从回环地址操作；无头服务器用启动参数或 profile 配置。
+
+### 2) 会话安全
+
+编辑 `~/.dsh/profiles/web/cordis.patch.yml` 的 `remote` 行，其余保持默认：
 
 ```yaml
 - id: remote
@@ -188,8 +215,9 @@ Windows 服务管理器。Linux 可用 `sudo journalctl -u cloudflared -n 100 --
 
 **其他项为什么不用改：**
 
-- `trustProxy`（默认 `true`）：认证通过后插件会把 Host/Origin 归一化为本机回环，DSH 的
-  loopback 信任围栏才会放行特权方法——隧道场景必须保持开启；
+- `trustProxy`（默认 `true`）：认证通过后插件把 Host/Origin 归一化为本机回环，使插件铸造的
+  `dsh-auth` Cookie 与核心在 `/api` 上看到的 authority 一致——远程浏览器能调用 `/api` 靠的就是它，
+  隧道场景必须保持开启（注意：DSH 0.3 的 Host 信任校验发生在插件之前，不能靠这里替代第 1 步的受信任主机）；
 - `browserAuth`（默认 `true`）：dsh ≥ 0.1.2-alpha 必需的 `dsh-auth-*` Cookie 铸造，自动生效
   （插件 ≥ 0.3.1；升级后**重新登录一次**）；
 - `gzip`（默认开）：无论 cloudflared 是否保留公网 Host，Cloudflare 边缘都会对文本类响应做
@@ -202,7 +230,7 @@ Windows 服务管理器。Linux 可用 `sudo journalctl -u cloudflared -n 100 --
 > **可选调优（`httpHostHeader`）**：cloudflared 默认把发往源站的 `Host` 头改写为回源地址
 > （`127.0.0.1:3080`），链路完全可用；若按 B3/C-3 设置 `httpHostHeader` 为公网域名，dsh
 > 看到的 Host 更真实——插件的 `gzip.remoteOnly`「远程」判定、`files` 面板拦截判定与访问日志
-> 都会更准确，推荐设置。
+> 都会更准确。**注意：开启 `httpHostHeader` 后 Host 变成公网域名，必须同时把该域名加入受信任主机（见第 1 步），否则会 403；不开启则依赖默认的回环 Host，可免配。**
 
 ## 验证清单
 
