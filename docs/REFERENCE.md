@@ -133,12 +133,20 @@ dsh-remote/
 
 ## 5. trustProxy 与 DSH 信任围栏
 
-DSH 围栏校验：`Host`（loopback 或 `trustedHosts`）、`Origin` 与 Host 一致、`sec-fetch-site`
-非 cross-site，且特权方法硬编码 loopback。插件在**认证通过后**把请求的 `Host`/`Origin`
-归一化为 `127.0.0.1:<端口>`（保留原 scheme）再交给下层——围栏判定为 loopback，特权方法对
-外部浏览器放行。未认证请求仍被门禁 403，围栏的 DNS-rebinding 语义在 Cookie 之后不再需要。
-默认 `trustProxy: true`；`false` 时可用 dsh 原生 `--trusted-host <域名>` 放行围栏
-（此时 browserAuth 只铸造绑定原始公网 Host 的 Cookie，见 §6）。
+DSH 0.3 的 WebServer 在调用插件路由之前检查请求的 `Host`（loopback、实际绑定 IP，或
+`trustedHosts`）、`Origin` 是否同源、`sec-fetch-site` 是否跨站。插件的 `trustProxy: true` 会在
+**下层路由处理阶段**将已认证请求的 `Host`/`Origin` 归一化为 `127.0.0.1:<端口>`，因此无法替代
+DSH 0.3 前置的 Host 信任判定。首次添加域名必须从本机回环地址登录管理员。
+
+管理员在「设置 → 登录与账号 → 受信任主机」添加或移除规范的浏览器 Host（例如 `dsh.example.com`
+或 `dsh.example.com:8443`）；列表持久化在该 profile 目录下的 `.dsh-remote/trusted-hosts.json`，
+同机不同 profile 互不影响；启动时与原有 CLI/profile `trustedHosts` 合并，后者在此页只读。保存
+直接改写当前 Connection 每请求读取的 `trustedHosts` 数组（并同步其派生的
+`allowsRemoteAuthorities` 标志，供目录选择器等消费方判断），因此后续 HTTP 与 WebSocket 升级请求
+立即按新列表放行；重启后由持久化列表恢复。现有已建立的 WebSocket 连接不会因移除 Host 而强制
+断开。该适配依赖已验证的 Connection 运行时字段并做了结构检查：字段不符时接口返回不可用/拒绝
+保存，不能保证跨未来未验证版本。服务端拒绝移除「当前请求所使用的主机」，避免远程管理员自我
+锁死，本机 loopback 始终可恢复配置；原有 `--trusted-host <域名>` 启动参数仍然可用。
 
 ## 6. dsh ≥ 0.1.2-alpha 适配：dsh-auth-* Cookie 铸造（issue #10）
 

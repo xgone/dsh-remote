@@ -75,13 +75,13 @@ dsh web
 
 ### 5. 开放远程访问
 
-确认本机登录和 MFA 工作正常后，按下方[远程访问](#远程访问)配置反向代理或隧道。外部访问必须转发 WebSocket；HTTPS 部署还要设置 `session.secure: true`。
+确认本机登录和 MFA 工作正常后，先在 **设置 → 登录与账号 → 受信任主机** 填写浏览器将使用的域名，例如 `dsh.example.com`，点击 **保存并启用**。DSH 0.3 的 Host 信任规则会立即更新，无需重启；不加域名时远程请求会在登录页之前返回 403。随后按下方[远程访问](#远程访问)配置反向代理或隧道。外部访问必须转发 WebSocket；HTTPS 部署还要设置 `session.secure: true`。
 
 ## 远程访问
 
-`dsh web` 默认只监听本机回环地址，请通过反向代理或隧道暴露，不要直接把未加密的服务端口暴露到公网。
+`dsh web` 默认只监听本机回环地址，请通过反向代理或隧道暴露，不要直接把未加密的服务端口暴露到公网。域名首次启用时从 `127.0.0.1`（远程主机可用 SSH 本地端口转发）登录管理员，在设置页输入**浏览器地址栏中的主机名**，可选端口，例如 `dsh.example.com` 或 `dsh.example.com:8443`。不带端口的条目接受该域名的所有端口；不要输入 `https://`、路径或 `*.example.com`。点击保存后新请求立即生效，重启也会保留；启动参数 `--trusted-host` 中的域名独立保留且不可在设置页删除。移除当前访问的域名会立刻阻止该域名的新请求，本机地址仍可用于恢复。
 
-下面是 nginx 示例，重点是保留 WebSocket 升级头：
+下面是 nginx 示例，重点是保留浏览器的原始 Host（包括非默认端口）和 WebSocket 升级头：
 
 ```nginx
 server {
@@ -95,7 +95,7 @@ server {
     proxy_http_version 1.1;
     proxy_set_header Upgrade $http_upgrade;
     proxy_set_header Connection "upgrade";
-    proxy_set_header Host $host;
+    proxy_set_header Host $http_host;
     proxy_set_header Origin $http_origin;
   }
 }

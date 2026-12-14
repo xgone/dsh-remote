@@ -75,13 +75,13 @@ Go to **Settings → Auth & Accounts → Two-factor authentication (MFA) → Ena
 
 ### 5. Enable remote access
 
-Verify local login and MFA first, then configure a reverse proxy or tunnel as described in [Remote access](#remote-access). External access must forward WebSockets; HTTPS deployments must also set `session.secure: true`.
+Verify local login and MFA, then open **Settings → Auth & Accounts → Trusted hosts** and enter the domain the browser will use, such as `dsh.example.com`. Click **Save and enable**. DSH 0.3 updates its Host trust rule immediately, without a restart; without this step the remote request gets a 403 before the login page. Then configure a reverse proxy or tunnel as described in [Remote access](#remote-access). External access must forward WebSockets; HTTPS deployments must also set `session.secure: true`.
 
 ## Remote access
 
-`dsh web` listens on the loopback address by default. Expose it through a reverse proxy or tunnel, and do not publish an unencrypted service port directly to the Internet.
+`dsh web` listens on the loopback address by default. Expose it through a reverse proxy or tunnel, and do not publish an unencrypted service port directly to the Internet. To set up the first domain, sign in as admin through `127.0.0.1` (use local SSH port forwarding if the server has no browser). In Settings, enter the **host from the browser address bar**, optionally with a port: `dsh.example.com` or `dsh.example.com:8443`. A host without a port matches any port. Omit `https://`, paths and wildcards such as `*.example.com`. Saving updates new requests immediately and survives restarts. Hosts from `--trusted-host` remain in effect and cannot be removed in Settings. Removing the current host immediately blocks new requests from that domain; local access remains available for recovery.
 
-The following nginx example preserves the WebSocket upgrade headers:
+The following nginx example preserves the original browser Host (including non-default ports) and WebSocket upgrade headers:
 
 ```nginx
 server {
@@ -95,7 +95,7 @@ server {
     proxy_http_version 1.1;
     proxy_set_header Upgrade $http_upgrade;
     proxy_set_header Connection "upgrade";
-    proxy_set_header Host $host;
+    proxy_set_header Host $http_host;
     proxy_set_header Origin $http_origin;
   }
 }
