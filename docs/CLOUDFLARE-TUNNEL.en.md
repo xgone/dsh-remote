@@ -174,8 +174,34 @@ connectors):
 
 ## dsh-remote side configuration
 
-Edit `~/.dsh/profiles/web/cordis.patch.yml` — one recommended change, everything else stays
-default:
+### 1) Trusted hosts (required for DSH 0.3)
+
+DSH 0.3 checks the request `Host` before it reaches any plugin. Over a tunnel the browser uses the public domain, so **without a trusted host even the login page returns `403 forbidden`**:
+
+- If `cloudflared` rewrites the origin `Host` to `127.0.0.1:3080` (**the default**), the Host is loopback and no trusted host is needed;
+- If you set `httpHostHeader: dsh.example.com` (as in B3 / C-3, **recommended** for accurate detection and logs), you **must** add that domain as a trusted host.
+
+Pick one:
+
+```sh
+# Launch flag (simplest)
+dsh web --trusted-host dsh.example.com
+```
+
+Or append to `~/.dsh/profiles/web/cordis.patch.yml`:
+
+```yaml
+- id: connection
+  config:
+    trustedHosts:
+      - dsh.example.com
+```
+
+Or open `http://127.0.0.1:3080` locally / through SSH port forwarding and add it under **Settings → Auth & Accounts → Trusted hosts** (effective immediately). See [README trusted hosts](../README.en.md#trusted-hosts-dsh-03-remote-domains). The first entry must be added from a loopback address; on headless servers use the flag or the profile config.
+
+### 2) Session security
+
+Edit the `remote` row in `~/.dsh/profiles/web/cordis.patch.yml`; everything else stays default:
 
 ```yaml
 - id: remote
@@ -189,8 +215,9 @@ default:
 **Why nothing else needs changing:**
 
 - `trustProxy` (default `true`): after authentication the plugin normalizes Host/Origin to the
-  loopback authority so DSH's loopback trust fence lets privileged methods through — required
-  behind a tunnel;
+  loopback authority so the `dsh-auth` cookie it mints matches the authority the core sees on
+  `/api` — this is what lets a remote browser call `/api`, so keep it on behind a tunnel. (Note:
+  DSH 0.3's Host trust check runs before the plugin, so it does not replace step 1's trusted host.)
 - `browserAuth` (default `true`): mints the `dsh-auth-*` cookies required by dsh ≥ 0.1.2-alpha
   automatically (plugin ≥ 0.3.1; **sign in once more** after upgrading);
 - `gzip` (default on): the Cloudflare edge compresses text responses anyway, so both ends never
@@ -205,7 +232,9 @@ default:
 > to the origin to the service address (`127.0.0.1:3080`) — the link works fine. Setting
 > `httpHostHeader` to your public hostname (as in B3 / C-3) makes dsh see the real host, so the
 > plugin's `gzip.remoteOnly` remote detection, the file-panel interception and access logs are
-> all more accurate. Recommended.
+> all more accurate. **Note: with `httpHostHeader` the Host becomes the public domain, so you must
+> also add that domain as a trusted host (step 1) or you get a 403; leaving it unset keeps the
+> default loopback Host and needs no trusted host.**
 
 ## Verification checklist
 

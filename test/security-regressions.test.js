@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
 import { Script } from "node:vm";
 import { Readable } from "node:stream";
-import { mkdtempSync, rmSync, writeFileSync, mkdirSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync, readFileSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { apply, Config } from "../lib/index.js";
@@ -12,8 +12,8 @@ import { normalizeNextPath, renderLoginPage } from "../lib/login-page.js";
 const SECRET = "a".repeat(64);
 const BOOTSTRAP_TOKEN = "test-bootstrap-token-9f2c";
 
-function sessionCookie(role = "admin") {
-	const payload = { sub: "admin", role, iat: Date.now(), exp: Date.now() + 3600_000 };
+function sessionCookie(role = "admin", username = "admin") {
+	const payload = { sub: username, role, iat: Date.now(), exp: Date.now() + 3600_000 };
 	const encoded = Buffer.from(JSON.stringify(payload)).toString("base64url");
 	const signature = createHmac("sha256", SECRET).update(`v1.${encoded}`).digest("base64url");
 	return `dsh_session=v1.${encoded}.${signature}`;
@@ -59,13 +59,16 @@ function response() {
 	};
 }
 
-async function withPlugin(config, run) {
+async function withPlugin(config, run, connection = null) {
 	const dir = mkdtempSync(join(tmpdir(), "dsh-remote-sec-"));
 	const webServer = makeWebServer();
 	const ctx = {
 		webServer,
 		logger: { info() {}, warn() {}, error() {}, debug() {} },
-		inject() { throw new Error("no optional services in this harness"); },
+		inject(services, callback) {
+			if (services.includes("connection") && connection !== null) { callback({ connection }); return; }
+			throw new Error("no optional services in this harness");
+		},
 		emit() {},
 		effect(fn) { fn(); return () => {}; }
 	};
@@ -75,11 +78,12 @@ async function withPlugin(config, run) {
 		storePath: join(dir, "accounts.json"),
 		filesRootsPath: join(dir, "files-roots.json"),
 		anonymousPathsPath: join(dir, "anonymous-paths.json"),
+		trustedHostsPath: join(dir, "trusted-hosts.json"),
 		gzip: { enabled: false },
 		...config
 	}));
 	try {
-		return await run({ webServer, dir });
+		return await run({ webServer, dir, connection });
 	} finally {
 		rmSync(dir, { recursive: true, force: true });
 	}
@@ -144,6 +148,90 @@ test("bootstrap: a proxied deployment may configure a bootstrap token", async ()
 		await route.handler(proxied(BOOTSTRAP_TOKEN), allowed);
 		assert.equal(allowed.status, 200);
 	});
+});
+
+// ── trusted hosts: admin-only live update of Connection admission ────────────
+
+test("trusted hosts: admin save takes effect immediately and persists independently of CLI hosts", async () => {
+	const connection = { trustedHosts: ["cli.example"], allowsRemoteAuthorities: true, admit() {} };
+	await withPlugin({ accounts: [{ username: "admin", password: "pw123456", role: "admin" }] }, async ({ webServer, dir }) => {
+		const route = webServer.exact.get("/auth/trusted-hosts");
+		assert.equal(route.auth, "anonymous", "the plugin authenticates its own admin route");
+		const request = (method, input) => nodeRequest("/auth/trusted-hosts", {
+			method, cookie: sessionCookie(), headers: { "content-type": "application/json" },
+			body: input === undefined ? undefined : JSON.stringify(input)
+		});
+		const before = response();
+		await route.handler(request("GET"), before);
+		assert.deepEqual(JSON.parse(before.body).configHosts, ["cli.example"]);
+		const added = response();
+		await route.handler(request("POST", { action: "add", host: "New.Example:8443" }), added);
+		assert.equal(added.status, 200, added.body);
+		assert.deepEqual(connection.trustedHosts, ["cli.example", "new.example:8443"]);
+		assert.deepEqual(JSON.parse(added.body).managedHosts, ["new.example:8443"]);
+		assert.deepEqual(JSON.parse(readFileSync(join(dir, "trusted-hosts.json"), "utf8")).hosts, ["new.example:8443"]);
+		const removed = response();
+		await route.handler(request("POST", { action: "remove", host: "NEW.EXAMPLE:8443" }), removed);
+		assert.equal(removed.status, 200, removed.body);
+		assert.deepEqual(connection.trustedHosts, ["cli.example"], "CLI host remains trusted");
+	}, connection);
+});
+
+test("trusted hosts: unauthenticated and non-admin visitors cannot grant a host", async () => {
+	const connection = { trustedHosts: [], allowsRemoteAuthorities: false, admit() {} };
+	await withPlugin({ adminOnly: false, accounts: [
+		{ username: "admin", password: "pw123456", role: "admin" },
+		{ username: "guest", password: "pw123456", role: "guest" }
+	] }, async ({ webServer }) => {
+		const route = webServer.exact.get("/auth/trusted-hosts");
+		const denied = async (cookie, expected) => {
+			const res = response();
+			await route.handler(nodeRequest("/auth/trusted-hosts", {
+				method: "POST", cookie, headers: { "content-type": "application/json" },
+				body: JSON.stringify({ action: "add", host: "attacker.example" })
+			}), res);
+			assert.equal(res.status, expected);
+		};
+		await denied(undefined, 401);
+		await denied(sessionCookie("guest", "guest"), 403);
+		assert.deepEqual(connection.trustedHosts, []);
+	}, connection);
+});
+
+test("trusted hosts: rejects cross-site, malformed, and non-JSON updates without changing trust", async () => {
+	const connection = { trustedHosts: [], allowsRemoteAuthorities: false, admit() {} };
+	await withPlugin({ accounts: [{ username: "admin", password: "pw123456", role: "admin" }] }, async ({ webServer }) => {
+		const route = webServer.exact.get("/auth/trusted-hosts");
+		const send = async (host, headers = { "content-type": "application/json" }) => {
+			const res = response();
+			await route.handler(nodeRequest("/auth/trusted-hosts", {
+				method: "POST", cookie: sessionCookie(), headers,
+				body: JSON.stringify({ action: "add", host })
+			}), res);
+			return res.status;
+		};
+		assert.equal(await send("attacker.example", { "content-type": "application/json", origin: "https://evil.example" }), 403);
+		assert.equal(await send("attacker.example", { "content-type": "application/json", "sec-fetch-site": "cross-site" }), 403);
+		assert.equal(await send("attacker.example", {}), 415);
+		assert.equal(await send("https://attacker.example"), 400);
+		assert.equal(await send("*.example"), 400);
+		assert.deepEqual(connection.trustedHosts, []);
+	}, connection);
+});
+
+test("trusted hosts: cannot remove the host currently serving the request", async () => {
+	const connection = { trustedHosts: ["dsh.example"], allowsRemoteAuthorities: true, admit() {} };
+	await withPlugin({ accounts: [{ username: "admin", password: "pw123456", role: "admin" }] }, async ({ webServer }) => {
+		const route = webServer.exact.get("/auth/trusted-hosts");
+		const res = response();
+		await route.handler(nodeRequest("/auth/trusted-hosts", {
+			method: "POST", cookie: sessionCookie(), host: "dsh.example",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({ action: "remove", host: "dsh.example" })
+		}), res);
+		assert.equal(res.status, 400, res.body);
+		assert.deepEqual(connection.trustedHosts, ["dsh.example"], "the serving host stays trusted");
+	}, connection);
 });
 
 // ── file viewer hardening ────────────────────────────────────────────────────
